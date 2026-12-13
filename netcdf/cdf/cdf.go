@@ -122,6 +122,11 @@ func (cdf *CDF) ListDimensions() []string {
 func (cdf *CDF) GetDimension(name string) (uint64, bool) {
 	for _, d := range cdf.dimensions {
 		if d.name == name {
+			if d.dimLength == 0 {
+				// The unlimited dimension is stored with length 0; its
+				// current length is the number of records.
+				return cdf.numRecs, true
+			}
 			return d.dimLength, true
 		}
 	}
@@ -143,6 +148,11 @@ func (cdf *CDF) GetType(name string) (string, bool) {
 // There are no user-defined types in CDF
 func (cdf *CDF) GetGoType(name string) (string, bool) {
 	return "", false
+}
+
+// SetLogOutput sets the destination for log messages (default os.Stderr).
+func SetLogOutput(w io.Writer) {
+	logger.SetOutput(w)
 }
 
 // SetLogLevel sets the logging level to the given level, and returns

@@ -435,8 +435,8 @@ func checkAll(t *testing.T, nc api.Group, values keyValList) {
 
 func ncGenVersion(t *testing.T, version string, fileNameNoExt string) string {
 	t.Helper()
-	cmd := exec.Command("ncgen", "-b", "-k", version, fileNameNoExt+".cdl",
-		"-o", fileNameNoExt+".nc")
+	cmd := exec.Command("ncgen", "-b", "-k", version,
+		"-o", fileNameNoExt+".nc", fileNameNoExt+".cdl")
 	genName := fileNameNoExt + ".nc"
 	err := cmd.Run()
 	if err != nil {
@@ -1244,7 +1244,8 @@ func TestDimensions(t *testing.T) {
 	if !has1 || !has2 {
 		t.Error("Missing dimensions")
 	}
-	if d1 != 0 || d2 != 1 {
+	// d1 is unlimited: its length is the current number of records (2).
+	if d1 != 2 || d2 != 1 {
 		t.Error("Dimension values are wrong", d1, d2)
 	}
 }

@@ -3,15 +3,18 @@ package internal
 // Internal logging utility.
 
 import (
+	"io"
 	"fmt"
 	"log"
 	"os"
 	"runtime/debug"
+	"sync"
 )
 
 type Logger struct {
 	logLevel LogLevel
 	logger   *log.Logger
+	lock	 sync.Mutex
 }
 
 type LogLevel int
@@ -59,6 +62,13 @@ func (l *Logger) SetLogLevel(level LogLevel) LogLevel {
 	old := l.logLevel
 	l.logLevel = level
 	return old
+}
+
+// SetOutput sets the destination for log messages.
+func (l *Logger) SetOutput(w io.Writer) {
+	l.lock.Lock()
+	defer l.lock.Unlock()
+	l.logger.SetOutput(w)
 }
 
 func (l *Logger) output(level LogLevel, s string) {

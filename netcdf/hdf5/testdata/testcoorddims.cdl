@@ -1,0 +1,23 @@
+netcdf testcoorddims {
+dimensions:
+  time = UNLIMITED ;
+  x = 3 ;
+  n = 2 ;
+  u = UNLIMITED ;
+variables:
+  double time(time) ;
+  float x(x) ;
+  int v(time, x) ;
+  int w(n, u) ;
+data:
+  time = 0, 1 ;
+  x = 10, 20, 30 ;
+  v = 1, 2, 3, 4, 5, 6 ;
+  w = {1, 2, 3, 4}, {5, 6, 7, 8} ;
+group: g {
+  variables:
+    int gv(u) ;
+  data:
+    gv = 1, 2, 3, 4, 5 ;
+}
+}

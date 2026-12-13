@@ -1,0 +1,13 @@
+netcdf testgroupattrs {
+// global attributes:
+  :rootatt = "root" ;
+  group: a {
+    // group attributes:
+    :aatt = "in a" ;
+    :aint = 5 ;
+    group: b {
+      // group attributes:
+      :batt = "in b" ;
+    }
+  }
+}

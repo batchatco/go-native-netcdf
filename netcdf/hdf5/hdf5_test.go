@@ -2482,7 +2482,8 @@ func TestDimensions(t *testing.T) {
 	if !has1 || !has2 {
 		t.Error("Missing dimensions")
 	}
-	if d1 != 0 || d2 != 1 {
+	// d1 is unlimited: its length is the current number of records (2).
+	if d1 != 2 || d2 != 1 {
 		t.Error("Dimension values are wrong", d1, d2)
 	}
 }
@@ -2504,5 +2505,124 @@ func TestListDimensions(t *testing.T) {
 	expected := []string{"valid_time", "pressure_level", "latitude", "longitude"}
 	if !slices.Equal(dims, expected) {
 		t.Errorf("ListDimension(%q): Got %v, want %v\n", genName, dims, expected)
+	}
+}
+
+// Each group must report its own attributes, not the root group's.
+func TestGroupAttributes(t *testing.T) {
+	genName := ncGen(t, "testgroupattrs")
+        if genName == "" {
+                t.Error(errorNcGen)
+                return
+        }
+        defer os.Remove(genName)
+        nc, err := Open(genName)
+        if err != nil {
+                t.Error(err)
+                return
+        }
+        defer nc.Close()
+
+	check := func(g api.Group, path string, want map[string]interface{}, wantTypes map[string][2]string) {
+		attrs := g.Attributes()
+		keys := attrs.Keys()
+		if len(keys) != len(want) {
+			t.Errorf("%s: got attributes %v, want %v", path, keys, want)
+			return
+		}
+		for k, v := range want {
+			got, has := attrs.Get(k)
+			if !has {
+				t.Errorf("%s: attribute %q missing", path, k)
+				continue
+			}
+			if got != v {
+				t.Errorf("%s: attribute %q = %#v, want %#v", path, k, got, v)
+			}
+			if ty, ok := wantTypes[k]; ok {
+				if cdl, _ := attrs.GetType(k); cdl != ty[0] {
+					t.Errorf("%s: GetType(%q) = %q, want %q", path, k, cdl, ty[0])
+				}
+				if gt, _ := attrs.GetGoType(k); gt != ty[1] {
+					t.Errorf("%s: GetGoType(%q) = %q, want %q", path, k, gt, ty[1])
+				}
+			}
+		}
+	}
+
+	check(nc, "/", map[string]interface{}{"rootatt": "root"}, nil)
+
+	a, err := nc.GetGroup("a")
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer a.Close()
+	check(a, "/a", map[string]interface{}{"aatt": "in a", "aint": int32(5)},
+		map[string][2]string{"aatt": {"string", "string"}, "aint": {"int", "int32"}})
+
+	b, err := a.GetGroup("b")
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer b.Close()
+	check(b, "/a/b", map[string]interface{}{"batt": "in b"}, nil)
+
+	// The root must be unaffected by having opened subgroups.
+	check(nc, "/", map[string]interface{}{"rootatt": "root"}, nil)
+}
+
+// Dimensions defined by coordinate variables must be listed, and unlimited
+// dimensions must report their current length (the largest extent of any
+// variable using them, as netcdf-c does), even without a coordinate variable.
+func TestCoordinateAndUnlimitedDimensions(t *testing.T) {
+	genName := ncGen(t, "testcoorddims")
+	if genName == "" {
+		t.Error(errorNcGen)
+		return
+	}
+	defer os.Remove(genName)
+	nc, err := Open(genName)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer nc.Close()
+
+	want := map[string]uint64{
+		"time": 2, // unlimited, with a coordinate variable
+		"x":    3, // fixed, with a coordinate variable
+		"n":    2, // fixed, no coordinate variable
+		"u":    5, // unlimited, no coordinate variable; extended by g/gv
+	}
+	dims := nc.ListDimensions()
+	if len(dims) != len(want) {
+		t.Errorf("ListDimensions = %v, want the keys of %v", dims, want)
+	}
+	for _, d := range dims {
+		if _, ok := want[d]; !ok {
+			t.Errorf("unexpected dimension %q", d)
+		}
+	}
+	for name, n := range want {
+		got, has := nc.GetDimension(name)
+		if !has {
+			t.Errorf("GetDimension(%q) not found", name)
+			continue
+		}
+		if got != n {
+			t.Errorf("GetDimension(%q) = %d, want %d", name, got, n)
+		}
+	}
+	if _, has := nc.GetDimension("v"); has {
+		t.Error("variable v reported as a dimension")
+	}
+
+	// Coordinate variables are still variables.
+	for _, name := range []string{"time", "x"} {
+		if _, err := nc.GetVariable(name); err != nil {
+			t.Errorf("GetVariable(%q): %v", name, err)
+		}
 	}
 }

@@ -263,6 +263,11 @@ type log struct{}
 
 var _ = log{} // to silence staticcheck warning
 
+// SetLogOutput sets the destination for log messages (default os.Stderr).
+func SetLogOutput(w io.Writer) {
+	logger.SetOutput(w)
+}
+
 // SetLogLevel sets the logging level to the given level, and returns
 // the old level. This is for internal debugging use. The log messages
 // are not expected to make much sense to anyone but the developers.
@@ -2846,7 +2851,7 @@ loop:
 // Attributes returns the global attributes for this group.
 func (h5 *HDF5) Attributes() api.AttributeMap {
 	// entry point, panic can bubble up
-	assert(h5.groupObject != nil, "nil root object")
+	assert(h5.groupObject != nil, "nil group object")
 	h5.sortAttrList(h5.groupObject)
 	return h5.getAttributes(h5.groupObject.attrlist)
 }
@@ -2906,7 +2911,7 @@ func (h5 *HDF5) findVariable(varName string) *object {
 }
 
 func (h5 *HDF5) findGlobalAttrType(attrName string) string {
-	for _, attr := range h5.rootObject.attrlist {
+	for _, attr := range h5.groupObject.attrlist {
 		if attr.name != attrName {
 			continue
 		}
@@ -2926,7 +2931,7 @@ func (h5 *HDF5) findGlobalAttrType(attrName string) string {
 }
 
 func (h5 *HDF5) findGlobalAttrGoType(attrName string) string {
-	for _, attr := range h5.rootObject.attrlist {
+	for _, attr := range h5.groupObject.attrlist {
 		if attr.name != attrName {
 			continue
 		}
@@ -3031,11 +3036,7 @@ func (h5 *HDF5) ListDimensions() []string {
 	var ret []string
 	children := h5.groupObject.sortChildren()
 	for _, obj := range children {
-		if obj.isGroup {
-			continue
-		}
-		k := classifyObject(obj.attrlist)
-		if k.hasClass && (k.hasName || !k.hasCoordinates) {
+		if h5.isDimension(obj) {
 			ret = append(ret, obj.name)
 		}
 	}
@@ -3043,18 +3044,71 @@ func (h5 *HDF5) ListDimensions() []string {
 }
 
 // GetDimension returns the size of the given dimension and sets
-// the bool to true if found.
+// the bool to true if found. For an unlimited dimension, the size is its
+// current length.
 func (h5 *HDF5) GetDimension(name string) (uint64, bool) {
-	for _, obj := range h5.groupObject.children {
-		if obj.isGroup {
-			continue
-		}
-		k := classifyObject(obj.attrlist)
-		if k.hasClass && (k.hasName || !k.hasCoordinates) && obj.name == name {
-			return obj.objAttr.dimensions[0], true
+	obj, has := h5.groupObject.children[name]
+	if !has || !h5.isDimension(obj) {
+		return 0, false
+	}
+	return h5.dimensionLength(obj), true
+}
+
+// isDimension reports whether obj is a netCDF dimension. In netCDF-4 files
+// every dimension is an HDF5 dimension scale (it has a CLASS attribute):
+// either a dataset that exists only to define the dimension (its NAME starts
+// with "This is a netCDF dimension"), or a coordinate variable, i.e. a
+// variable with the same name as the dimension, which then defines it.
+func (h5 *HDF5) isDimension(obj *object) bool {
+	if obj.isGroup {
+		return false
+	}
+	for _, a := range obj.attrlist {
+		if a.name == "CLASS" {
+			return true
 		}
 	}
-	return 0, false
+	return false
+}
+
+// dimensionLength returns the current length of the dimension defined by
+// dim. That is the dimension scale's own size, except that an unlimited
+// dimension without a coordinate variable is stored with size 0; like
+// netcdf-c, use the largest extent along it of any variable that uses it.
+func (h5 *HDF5) dimensionLength(dim *object) uint64 {
+	var length uint64
+	if dim.objAttr != nil && len(dim.objAttr.dimensions) > 0 {
+		length = dim.objAttr.dimensions[0]
+	}
+	var walk func(o *object)
+	walk = func(o *object) {
+		if !o.isGroup && o.objAttr != nil {
+			for _, a := range o.attrlist {
+				if a.name != "DIMENSION_LIST" {
+					continue
+				}
+				h5.parseAttr(o, a)
+				refs, ok := a.value.([][]uint64)
+				if !ok {
+					continue
+				}
+				// refs[i] lists the dimension scale(s) attached to dimension i.
+				for i, addrs := range refs {
+					for _, addr := range addrs {
+						if addr == dim.addr && i < len(o.objAttr.dimensions) &&
+							o.objAttr.dimensions[i] > length {
+							length = o.objAttr.dimensions[i]
+						}
+					}
+				}
+			}
+		}
+		for _, c := range o.children {
+			walk(c)
+		}
+	}
+	walk(h5.rootObject)
+	return length
 }
 
 func (h5 *HDF5) findSignature(signature string, name string, origNames map[string]bool, printer printerType) string {
